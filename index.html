@@ -118,7 +118,7 @@ async function cargarEstado() {
     $('estado').innerHTML = estados.map(e => {
       const pend = (e.pestanas || []).filter(p => p.pendientes > 0);
       return `<div class="pc"><b>${esc(e.pc)}</b> · ${e.trabajando ? '🟢 trabajando' : '⚪ en espera'}<div class="est">Actualizado ${esc(e.actualizado)}</div>
-      <table class="tabs">${pend.map(p => `<tr><td>${esc(p.nombre)}${p.en_fila ? '' : ' (fuera de la fila)'}</td><td>${p.pendientes} pendientes</td></tr>`).join('') || '<tr><td>Sin pendientes</td><td></td></tr>'}</table>
+      <table class="tabs">${pend.map(p => `<tr><td>${esc(p.nombre)}${p.en_fila ? '' : ' (fuera de la fila)'}</td><td>${p.pendientes} pendientes <button class="sec fila" style="min-height:32px;padding:0 8px;font-size:13px" data-pc="${esc(e.pc)}" data-n="${esc(p.nombre)}" data-f="${p.en_fila ? 0 : 1}">${p.en_fila ? 'Sacar' : 'Meter'}</button></td></tr>`).join('') || '<tr><td>Sin pendientes</td><td></td></tr>'}</table>
       <details><summary>Registro</summary><pre>${esc((e.registro || []).slice(-25).join('\n'))}</pre></details></div>`;
     }).join('') || 'Ninguna PC ha reportado todavía (abre Descargar Gemini y pon el token).';
   } catch (err) { $('estado').textContent = 'No pude leer: ' + err.message; }
@@ -180,6 +180,14 @@ $('enviarcat').onclick = async () => {
     document.querySelectorAll('#cat input:checked').forEach(x => x.checked = false);
   } catch (err) { $('msg2').textContent = 'Error: ' + err.message; }
 };
+$('estado').addEventListener('click', async ev => {
+  const b = ev.target.closest('button.fila'); if (!b) return;
+  try {
+    const id = new Date().toISOString().replace(/[:.]/g, '-');
+    await api(`pedidos/${encodeURIComponent(b.dataset.pc)}/${id}.json`, 'PUT', {message: 'fila', content: b64(JSON.stringify({accion: 'fila', nombre: b.dataset.n, en_fila: b.dataset.f === '1'}))});
+    b.textContent = 'Enviado'; b.disabled = true;
+  } catch (err) { b.textContent = 'Error'; }
+});
 $('refrescar').onclick = cargarEstado;
 cargarEstado().then(cargarCatalogo);
 setInterval(cargarEstado, 90000);
