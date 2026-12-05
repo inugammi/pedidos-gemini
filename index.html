@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pedidos Gemini</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#f4f1ea,#15171c);--card:light-dark(#fff,#1f232b);--ink:light-dark(#1c1c1c,#ecebe6);--mut:light-dark(#6b6b6b,#a3a3a3);--ac:#d81b8c;--ok:#2e7d32;--line:light-dark(#e2ddd2,#2e333d)}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,Segoe UI,Roboto,sans-serif}
+header{background:var(--ac);color:#fff;padding:16px 18px}
+header h1{margin:0;font-size:22px}
+header p{margin:2px 0 0;opacity:.9;font-size:14px}
+main{max-width:720px;margin:auto;padding:14px}
+section{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:14px}
+h2{font-size:18px;margin:0 0 10px}
+label{display:block;font-size:14px;color:var(--mut);margin:10px 0 4px}
+input,select,textarea{width:100%;font:16px system-ui;padding:10px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink)}
+textarea{min-height:120px;resize:vertical}
+button{font:600 16px system-ui;min-height:44px;padding:0 16px;border-radius:10px;border:0;background:var(--ac);color:#fff;cursor:pointer}
+button.sec{background:transparent;color:var(--ink);border:1px solid var(--line)}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+.pc{border-top:1px solid var(--line);padding:10px 0}
+.pc b{font-size:17px}
+.est{font-size:14px;color:var(--mut)}
+.tabs{width:100%;border-collapse:collapse;font-size:14px;margin-top:6px}
+.tabs td{padding:4px 0;border-bottom:1px solid var(--line)}
+.tabs td:last-child{text-align:right;white-space:nowrap}
+pre{font-size:12px;background:var(--bg);padding:8px;border-radius:8px;max-height:220px;overflow:auto;white-space:pre-wrap}
+#msg{font-weight:600;margin-top:10px}
+.hide{display:none}
+</style>
+</head>
+<body>
+<header><h1>Pedidos Gemini</h1><p>Manda prompts y listas a tus PC y mira cómo van.</p></header>
+<main>
+<section id="cfg">
+  <h2>Configuración</h2>
+  <label for="tok">Token de GitHub (se guarda solo en este celular)</label>
+  <input id="tok" type="password" autocomplete="off">
+  <label for="repo">Repositorio del buzón</label>
+  <input id="repo" value="inugammi/gemini-pedidos">
+  <div class="row"><button id="guardar">Guardar</button></div>
+</section>
+
+<section id="nuevo">
+  <h2>Nuevo pedido</h2>
+  <label for="pc">PC</label>
+  <select id="pc"></select>
+  <label for="tipo">Tipo</label>
+  <select id="tipo"><option value="imagen">Imágenes (láminas, biografías, fondos…)</option><option value="texto">Textos</option><option value="hojas">Hojas de 9 para recortar</option></select>
+  <label for="guardado">Prompt maestro guardado</label>
+  <select id="guardado"><option value="">(escribir uno abajo)</option></select>
+  <label for="prompt">Prompt propio (usa {tema}; vacío = el guardado)</label>
+  <textarea id="prompt" placeholder="Opcional"></textarea>
+  <label for="nombre">Pestaña (vacío = el nombre del prompt)</label>
+  <input id="nombre">
+  <label for="nivel">Nivel (solo textos)</label>
+  <select id="nivel"><option value="">El del prompt</option><option>Preescolar</option><option>Primaria</option><option>Avanzado</option><option>Todos los grados</option></select>
+  <label for="temas">Lista (un tema por renglón)</label>
+  <textarea id="temas"></textarea>
+  <div class="row"><button id="enviar">Enviar pedido</button><button class="sec" id="iniciar">▶ Iniciar fila</button><button class="sec" id="detener">■ Detener</button></div>
+  <div id="msg" role="status"></div>
+</section>
+
+<section>
+  <h2>Cómo van las PC</h2>
+  <div id="estado" class="est">Sin datos todavía.</div>
+  <div class="row"><button class="sec" id="refrescar">Actualizar</button></div>
+</section>
+</main>
+<script>
+{
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const ls = (k, v) => { try { if (v === undefined) return localStorage.getItem(k) || ''; localStorage.setItem(k, v); } catch (e) { return ''; } };
+$('tok').value = ls('tok'); $('repo').value = ls('repo') || $('repo').value;
+let estados = [];
+
+async function api(ruta, metodo = 'GET', cuerpo) {
+  const r = await fetch(`https://api.github.com/repos/${$('repo').value.trim()}/contents/${ruta}`, {
+    method: metodo, cache: 'no-store',
+    headers: {Authorization: 'Bearer ' + $('tok').value.trim(), Accept: 'application/vnd.github+json'},
+    body: cuerpo ? JSON.stringify(cuerpo) : undefined});
+  if (r.status === 404) return null;
+  if (!r.ok) throw new Error(r.status + ' ' + (await r.text()).slice(0, 120));
+  return r.json();
+}
+const b64 = t => btoa(unescape(encodeURIComponent(t)));
+const de64 = t => decodeURIComponent(escape(atob(t.replace(/\n/g, ''))));
+const msg = (t, ok) => { $('msg').textContent = t; $('msg').style.color = ok ? 'var(--ok)' : 'var(--ac)'; };
+
+async function cargarEstado() {
+  if (!$('tok').value.trim()) { $('estado').textContent = 'Pon tu token arriba.'; return; }
+  try {
+    const lista = await api('estado') || [];
+    estados = [];
+    for (const f of lista.filter(f => f.name.endsWith('.json'))) {
+      const c = await api(f.path); estados.push(JSON.parse(de64(c.content)));
+    }
+    const sel = $('pc').value;
+    $('pc').innerHTML = estados.map(e => `<option>${esc(e.pc)}</option>`).join('') || '<option>PC1</option>';
+    if (sel) $('pc').value = sel;
+    llenarPrompts();
+    $('estado').innerHTML = estados.map(e => {
+      const pend = (e.pestanas || []).filter(p => p.pendientes > 0);
+      return `<div class="pc"><b>${esc(e.pc)}</b> · ${e.trabajando ? '🟢 trabajando' : '⚪ en espera'}<div class="est">Actualizado ${esc(e.actualizado)}</div>
+      <table class="tabs">${pend.map(p => `<tr><td>${esc(p.nombre)}${p.en_fila ? '' : ' (fuera de la fila)'}</td><td>${p.pendientes} pendientes</td></tr>`).join('') || '<tr><td>Sin pendientes</td><td></td></tr>'}</table>
+      <details><summary>Registro</summary><pre>${esc((e.registro || []).slice(-25).join('\n'))}</pre></details></div>`;
+    }).join('') || 'Ninguna PC ha reportado todavía (abre Descargar Gemini y pon el token).';
+  } catch (err) { $('estado').textContent = 'No pude leer: ' + err.message; }
+}
+function llenarPrompts() {
+  const e = estados.find(e => e.pc === $('pc').value) || estados[0] || {};
+  const sel = $('guardado').value;
+  $('guardado').innerHTML = '<option value="">(escribir uno abajo)</option>' + (e.prompts || []).map(p => `<option>${esc(p)}</option>`).join('');
+  $('guardado').value = sel;
+}
+async function mandar(d) {
+  const pc = $('pc').value || 'PC1';
+  const id = new Date().toISOString().replace(/[:.]/g, '-');
+  await api(`pedidos/${encodeURIComponent(pc)}/${id}.json`, 'PUT', {message: 'pedido ' + pc, content: b64(JSON.stringify(d, null, 1))});
+  return pc;
+}
+$('guardar').onclick = () => { ls('tok', $('tok').value.trim()); ls('repo', $('repo').value.trim()); msg('Guardado.', true); cargarEstado(); };
+$('pc').onchange = llenarPrompts;
+$('enviar').onclick = async () => {
+  const temas = $('temas').value.trim();
+  if (!temas) return msg('Falta la lista.');
+  if (!$('guardado').value && !$('prompt').value.trim()) return msg('Elige un prompt guardado o escribe uno.');
+  const d = {accion: 'pedido', tipo: $('tipo').value, prompt_guardado: $('guardado').value, prompt: $('prompt').value.trim(),
+             nombre: $('nombre').value.trim(), nivel: $('nivel').value, temas, iniciar: true};
+  try { const pc = await mandar(d); msg(`Enviado a ${pc}. La PC lo toma en menos de 2 minutos.`, true); $('temas').value = ''; }
+  catch (err) { msg('No se pudo enviar: ' + err.message); }
+};
+$('iniciar').onclick = async () => { try { msg(`Iniciar enviado a ${await mandar({accion: 'iniciar'})}.`, true); } catch (err) { msg(err.message); } };
+$('detener').onclick = async () => { try { msg(`Detener enviado a ${await mandar({accion: 'detener'})}.`, true); } catch (err) { msg(err.message); } };
+$('refrescar').onclick = cargarEstado;
+cargarEstado();
+setInterval(cargarEstado, 90000);
+}
+</script>
+</body>
+</html>
