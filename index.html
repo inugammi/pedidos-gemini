@@ -43,6 +43,18 @@ pre{font-size:12px;background:var(--bg);padding:8px;border-radius:8px;max-height
   <div class="row"><button id="guardar">Guardar</button></div>
 </section>
 
+<section id="catalogo">
+  <h2>Prompts y listas guardados</h2>
+  <p class="est">Palomea lo que quieras mandar, elige la PC y envía. Cada uno llega como su propia pestaña.</p>
+  <label for="pc2">Mandar a la PC</label>
+  <select id="pc2"></select>
+  <label><input type="checkbox" id="repartir" style="width:auto"> Repartir cada lista entre TODAS las PC (cada una hace una parte)</label>
+  <label><input type="checkbox" id="arrancar" style="width:auto" checked> Que empiece a generar al llegar</label>
+  <div id="cat" class="est">Cargando…</div>
+  <div class="row"><button id="enviarcat">Enviar seleccionados</button></div>
+  <div id="msg2" role="status" style="font-weight:600;margin-top:10px"></div>
+</section>
+
 <section id="nuevo">
   <h2>Nuevo pedido</h2>
   <label for="pc">PC</label>
@@ -101,6 +113,7 @@ async function cargarEstado() {
     const sel = $('pc').value;
     $('pc').innerHTML = estados.map(e => `<option>${esc(e.pc)}</option>`).join('') || '<option>PC1</option>';
     if (sel) $('pc').value = sel;
+    const sel2 = $('pc2').value; $('pc2').innerHTML = $('pc').innerHTML; if (sel2) $('pc2').value = sel2;
     llenarPrompts();
     $('estado').innerHTML = estados.map(e => {
       const pend = (e.pestanas || []).filter(p => p.pendientes > 0);
@@ -135,8 +148,40 @@ $('enviar').onclick = async () => {
 };
 $('iniciar').onclick = async () => { try { msg(`Iniciar enviado a ${await mandar({accion: 'iniciar'})}.`, true); } catch (err) { msg(err.message); } };
 $('detener').onclick = async () => { try { msg(`Detener enviado a ${await mandar({accion: 'detener'})}.`, true); } catch (err) { msg(err.message); } };
+let catalogo = [];
+async function cargarCatalogo() {
+  try {
+    const c = await api('catalogo.json'); if (!c) { $('cat').textContent = 'Sin catálogo.'; return; }
+    catalogo = JSON.parse(de64(c.content));
+    $('cat').innerHTML = catalogo.map((x, i) => `<label style="display:flex;gap:8px;align-items:center;color:var(--ink)"><input type="checkbox" data-i="${i}" style="width:auto"> <span>${esc(x.nombre)} <span class="est">· ${esc(x.tipo)} · ${x.n} temas</span></span></label>`).join('');
+  } catch (err) { $('cat').textContent = 'No pude leer el catálogo: ' + err.message; }
+}
+function pcs() { return estados.map(e => e.pc); }
+$('enviarcat').onclick = async () => {
+  const sel = [...document.querySelectorAll('#cat input:checked')].map(x => catalogo[+x.dataset.i]);
+  if (!sel.length) { $('msg2').textContent = 'Palomea al menos uno.'; return; }
+  const destinos = $('repartir').checked ? (pcs().length ? pcs() : [$('pc2').value]) : [$('pc2').value || 'PC1'];
+  let n = 0;
+  try {
+    for (const x of sel) {
+      const temas = x.temas.split('\n').filter(t => t.trim());
+      for (let k = 0; k < destinos.length; k++) {
+        const parte = temas.filter((_, j) => j % destinos.length === k);
+        if (!parte.length && temas.length) continue;
+        const d = {accion: 'pedido', nombre: x.nombre, tipo: x.tipo, prompt: x.prompt, temas: parte.join('\n'), carpeta: x.carpeta || '',
+                   nivel: x.nivel || '', sticker: !!x.sticker, iniciar: $('arrancar').checked};
+        if ('por_tema' in x) d.por_tema = x.por_tema;
+        const id = new Date().toISOString().replace(/[:.]/g, '-') + '-' + n;
+        await api(`pedidos/${encodeURIComponent(destinos[k])}/${id}.json`, 'PUT', {message: 'pedido ' + destinos[k], content: b64(JSON.stringify(d, null, 1))});
+        n++;
+      }
+    }
+    $('msg2').textContent = `Listo: ${n} pedidos enviados a ${destinos.join(', ')}.`;
+    document.querySelectorAll('#cat input:checked').forEach(x => x.checked = false);
+  } catch (err) { $('msg2').textContent = 'Error: ' + err.message; }
+};
 $('refrescar').onclick = cargarEstado;
-cargarEstado();
+cargarEstado().then(cargarCatalogo);
 setInterval(cargarEstado, 90000);
 }
 </script>
