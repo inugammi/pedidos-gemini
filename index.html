@@ -29,6 +29,10 @@ button.sec{background:transparent;color:var(--ink);border:1px solid var(--line)}
 pre{font-size:12px;background:var(--bg);padding:8px;border-radius:8px;max-height:220px;overflow:auto;white-space:pre-wrap}
 #msg{font-weight:600;margin-top:10px}
 .hide{display:none}
+.mini{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:8px}
+.mini figure{margin:0}.mini img{width:100%;border-radius:8px;background:#fff}.mini figcaption{font-size:12px;color:var(--mut);overflow-wrap:anywhere}
+.li{border-top:1px solid var(--line);padding:6px 0;overflow-wrap:anywhere}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px}
 </style>
 </head>
 <body>
@@ -41,6 +45,17 @@ pre{font-size:12px;background:var(--bg);padding:8px;border-radius:8px;max-height
   <label for="repo">Repositorio del buzón</label>
   <input id="repo" value="inugammi/gemini-pedidos">
   <div class="row"><button id="guardar">Guardar</button></div>
+</section>
+
+<section id="guardian">
+  <h2>🛡 Guardián de Material Escolar</h2>
+  <div id="gEstado" class="est">Cargando…</div>
+  <details open><summary><b>Avisos</b> <span id="gNav" class="est"></span></summary><div id="gAvisos" class="est"></div></details>
+  <details><summary><b>Lo que entró</b></summary><div id="gEntradas" class="est"></div></details>
+  <details><summary><b>Fila para Gemini</b> <span id="gNcola" class="est"></span></summary><div id="gCola" class="est"></div></details>
+  <details><summary><b>Vista previa (últimas imágenes)</b></summary><div id="gMini" class="mini"></div></details>
+  <details><summary><b>Registro</b></summary><pre id="gReg"></pre></details>
+  <div class="row"><button class="sec" id="gRef">Actualizar</button></div>
 </section>
 
 <section id="catalogo">
@@ -189,6 +204,37 @@ $('estado').addEventListener('click', async ev => {
   } catch (err) { b.textContent = 'Error'; }
 });
 $('refrescar').onclick = cargarEstado;
+let miniVer = '';
+async function cargarGuardian() {
+  if (!$('tok').value.trim()) { $('gEstado').textContent = 'Pon tu token abajo en Configuración.'; return; }
+  try {
+    const c = await api('guardian/estado.json');
+    if (!c) { $('gEstado').textContent = 'El Guardián todavía no ha subido nada (se activa al reiniciarlo).'; return; }
+    const g = JSON.parse(de64(c.content));
+    const min = Math.round((Date.now() - new Date(g.actualizado.replace(' ', 'T'))) / 60000);
+    const vivo = min <= (g.cada_min || 3) * 2 + 5;
+    const ico = {trabajando: '🟢 trabajando', libre: '🟡 libre', cerrado: '⚫ cerrado'};
+    $('gEstado').innerHTML = `<b>${vivo ? '🟢 Encendido' : '🔴 Sin reportar'}</b> en ${esc(g.pc)} · hace ${min} min<br>
+      ${esc(g.archivos)} archivos · <b>${g.avisos_total}</b> avisos · entraron hoy ${g.entro_hoy} · última revisión ${esc(g.ultima_revision)}<br>
+      Descargar Gemini: ${(g.gemini || []).map(e => esc(e.pc) + ' ' + (ico[e.estado] || e.estado)).join(' · ')}`;
+    $('gNav').textContent = '(' + g.avisos_total + ')';
+    $('gAvisos').innerHTML = (g.avisos_por_tipo || []).map(([t, n]) => `<b>${esc(t)}</b>: ${n}`).join(' · ')
+      + (g.avisos || []).map(a => `<div class="li"><b>${esc(a.tipo)}</b> — ${esc(a.detalle)}<br><span class="est">${esc(a.ruta)}</span></div>`).join('');
+    $('gEntradas').innerHTML = (g.entradas || []).map(e => `<div class="li">${esc(e.fecha)} · <b>${esc(e.evento)}</b> · ${esc(e.area)}<br><span class="est">${esc(e.ruta)}</span></div>`).join('') || 'Nada.';
+    $('gNcola').textContent = '(' + Object.entries(g.cola_cuenta || {}).map(([k, v]) => k + ' ' + v).join(', ') + ')';
+    $('gCola').innerHTML = (g.cola || []).map(e => `<div class="li"><b>${esc(e.estado)}</b>${e.pc ? ' → ' + esc(e.pc) : ''} · ${esc(e.pestana)}<br>${esc(e.tema)} <span class="est">${esc(e.fecha)}</span></div>`).join('') || 'Vacía.';
+    $('gReg').textContent = (g.registro || []).join('\n');
+    const m = await api('guardian/miniaturas.json');
+    if (m && m.sha !== miniVer) {
+      miniVer = m.sha;
+      const d = JSON.parse(de64(m.content));
+      $('gMini').innerHTML = (d.imagenes || []).map(i => `<figure><img alt="${esc(i.nombre)}" src="data:image/jpeg;base64,${i.jpg}"><figcaption>${esc(i.nombre)}<br>${esc(i.area)} · ${esc(i.fecha)}</figcaption></figure>`).join('');
+    }
+  } catch (err) { $('gEstado').textContent = 'No pude leer: ' + err.message; }
+}
+$('gRef').onclick = cargarGuardian;
+cargarGuardian();
+setInterval(cargarGuardian, 90000);
 cargarEstado().then(cargarCatalogo);
 setInterval(cargarEstado, 90000);
 }
